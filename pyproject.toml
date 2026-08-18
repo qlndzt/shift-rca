@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shift-rca"
+version = "0.1.0"
+description = "Distribution-shift evaluation and online adaptation for microservice RCA"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "networkx>=2.5",
+  "numpy<2",
+  "pandas>=2.0",
+  "scikit-learn>=1.2",
+  "scipy>=1.10",
+  "torch>=1.12",
+]
+
+[project.optional-dependencies]
+llm = ["openai>=1.0"]
+dev = ["pytest>=7.3"]
+
+[project.scripts]
+shift-rca-shift = "shift_rca.data.shifts:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
