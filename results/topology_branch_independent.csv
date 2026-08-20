@@ -1,0 +1,17 @@
+protocol,dataset,cohort,method,phase,learned_shift_cases,metric_top1,metric_top3,metric_top5,metric_avg5,seeds,source
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,0,0.38,0.82,0.9,0.72,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,0,0.42,0.8,0.92,0.744,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,5,0.5599999999999999,0.92,0.96,0.828,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,5,0.6799999999999999,0.8800000000000001,0.98,0.86,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,10,0.6599999999999999,0.98,0.98,0.912,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,10,0.7,0.92,0.96,0.876,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,15,0.7,0.98,1.0,0.932,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-OB,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,15,0.7,0.96,1.0,0.916,5,tmp/shift_verification/topology_branch/final_ob_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,0,0.54,0.9,0.96,0.808,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,0,0.5,0.86,0.98,0.796,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,5,0.7,0.94,0.98,0.8880000000000001,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,5,0.72,1.0,1.0,0.924,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,10,0.86,1.0,1.0,0.9559999999999998,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,10,0.74,1.0,1.0,0.936,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_full_control,shifted_holdout,15,0.96,1.0,1.0,0.992,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv
+topology_branch_independent,RE2-TT,full90_s0p8_seeds45_49,hierarchical_topology_branch,shifted_holdout,15,0.78,1.0,1.0,0.948,5,tmp/shift_verification/topology_branch/final_tt_seeds45_49/ablation_aggregate.csv

@@ -26,6 +26,14 @@ score fusion remain ablations because their gains were not stable across
 datasets and seeds. Full results are in
 [shift_method_comparison.md](shift_method_comparison.md).
 
+The label-free topology branch is also an ablation. It adds directional degree,
+latency-excess, call-rate-change, and propagation-severity features to the
+candidate and service representations. Across RE2-OB and RE2-TT it improves
+Avg@5 by `+0.034` after 5 shifted labels, but falls behind by `-0.030` after 15
+labels. It is therefore an early-adaptation prior, not the current final model.
+Because the synthetic shift does not regenerate traces, this run evaluates a
+fixed observed-topology prior rather than adaptation to a changing graph.
+
 ## Scope
 
 The repository retains only the active shift builders, ranking/adaptation
@@ -36,12 +44,13 @@ removed.
 
 ## Verification
 
-The focused suite currently passes `47` tests. Editable installation, all 61
+The focused suite currently passes `50` tests. Editable installation, all 61
 retained module imports, and the `shift-rca-shift` command were also verified.
 
 ## Next Work
 
 1. Reproduce the selected configuration on additional datasets and seeds.
 2. Replace synthetic assumptions with measured high/low-load and version-change data.
-3. Obtain real service call graphs before drawing conclusions about GraphSAGE.
+3. Obtain complete real service call graphs and test a gated or frozen topology
+   branch before drawing stronger conclusions.
 4. Add trace-level shifts before adapting trace-only baselines.

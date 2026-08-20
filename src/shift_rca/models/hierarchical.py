@@ -25,6 +25,16 @@ from shift_rca.features.graph_inputs import TOPOLOGY_GRAPH_COLUMN
 GRAPH_MODES = ("observed", "shuffled", "no_edges", "gated_observed")
 SERVICE_POOLING_MODES = ("mean_max", "mean", "max")
 TRAINING_LOSSES = ("pairwise", "listwise")
+TOPOLOGY_FEATURE_NAMES = (
+    "incoming_degree_norm",
+    "outgoing_degree_norm",
+    "incoming_latency_excess",
+    "outgoing_latency_excess",
+    "incoming_call_rate_change",
+    "outgoing_call_rate_change",
+    "incoming_severity",
+    "outgoing_severity",
+)
 
 
 @dataclass
@@ -41,6 +51,8 @@ class GraphRankerConfig:
     include_service_context: bool = True
     include_global_context: bool = True
     include_trace_nodes: bool = True
+    include_topology_branch: bool = False
+    topology_hidden_dim: int = 8
     training_loss: str = "pairwise"
     epochs: int = 5
     learning_rate: float = 1e-3
@@ -145,6 +157,8 @@ class _DirectedGraphSAGENet(nn.Module):
         include_candidate_context: bool,
         include_service_context: bool,
         include_global_context: bool,
+        include_topology_branch: bool,
+        topology_hidden_dim: int,
     ):
         super().__init__()
         self.service_pooling = service_pooling
@@ -152,6 +166,7 @@ class _DirectedGraphSAGENet(nn.Module):
         self.include_candidate_context = include_candidate_context
         self.include_service_context = include_service_context
         self.include_global_context = include_global_context
+        self.include_topology_branch = include_topology_branch
         self.needs_service_nodes = (
             include_service_context or include_global_context
         )
@@ -159,11 +174,25 @@ class _DirectedGraphSAGENet(nn.Module):
             nn.Linear(n_features, hidden_dim),
             nn.ReLU(),
         )
+        if include_topology_branch:
+            self.topology_encoder = nn.Sequential(
+                nn.Linear(len(TOPOLOGY_FEATURE_NAMES), topology_hidden_dim),
+                nn.ReLU(),
+            )
+            self.candidate_fusion = nn.Sequential(
+                nn.Linear(hidden_dim + topology_hidden_dim, hidden_dim),
+                nn.ReLU(),
+            )
+        else:
+            self.topology_encoder = None
+            self.candidate_fusion = None
         if self.needs_service_nodes:
             pooled_blocks = 2 if service_pooling == "mean_max" else 1
             node_input_dim = hidden_dim * pooled_blocks
             if include_presence_feature:
                 node_input_dim += 1
+            if include_topology_branch:
+                node_input_dim += topology_hidden_dim
             self.node_projection = nn.Sequential(
                 nn.Linear(node_input_dim, hidden_dim),
                 nn.ReLU(),
@@ -198,11 +227,22 @@ class _DirectedGraphSAGENet(nn.Module):
         self,
         features: torch.Tensor,
         candidate_nodes: torch.Tensor,
+        topology_features: torch.Tensor,
         edge_index: torch.Tensor,
         edge_features: torch.Tensor,
         node_count: int,
     ) -> torch.Tensor:
         candidates = self.candidate_projection(features)
+        topology_context = None
+        if self.include_topology_branch:
+            topology_context = self.topology_encoder(topology_features)
+            candidate_topology = topology_context.index_select(
+                0,
+                candidate_nodes,
+            )
+            candidates = self.candidate_fusion(
+                torch.cat((candidates, candidate_topology), dim=-1)
+            )
         contexts = []
         if self.include_candidate_context:
             contexts.append(candidates)
@@ -247,6 +287,8 @@ class _DirectedGraphSAGENet(nn.Module):
             pooled.append(node_max)
         if self.include_presence_feature:
             pooled.append(presence)
+        if topology_context is not None:
+            pooled.append(topology_context)
         nodes = self.node_projection(torch.cat(pooled, dim=-1))
         for layer in self.layers:
             nodes = layer(nodes, edge_index, edge_features)
@@ -268,6 +310,8 @@ def _validate_config(config: GraphRankerConfig) -> None:
         )
     if config.training_loss not in TRAINING_LOSSES:
         raise ValueError(f"training_loss must be one of {TRAINING_LOSSES}")
+    if config.topology_hidden_dim <= 0:
+        raise ValueError("topology_hidden_dim must be positive")
     if not any(
         (
             config.include_candidate_context,
@@ -291,6 +335,8 @@ def _build_net(config: GraphRankerConfig) -> nn.Module:
         include_candidate_context=config.include_candidate_context,
         include_service_context=config.include_service_context,
         include_global_context=config.include_global_context,
+        include_topology_branch=config.include_topology_branch,
+        topology_hidden_dim=config.topology_hidden_dim,
     )
 
 
@@ -328,13 +374,7 @@ def _edge_feature(row: dict[str, Any]) -> list[float]:
     ]
 
 
-def _decode_graph(
-    case_rows: pd.DataFrame,
-    *,
-    graph_mode: str,
-    shuffle_seed: int,
-    include_trace_nodes: bool = True,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
+def _graph_payload(case_rows: pd.DataFrame) -> dict[str, Any]:
     raw = (
         str(case_rows.iloc[0].get(TOPOLOGY_GRAPH_COLUMN, "") or "")
         if not case_rows.empty
@@ -343,7 +383,64 @@ def _decode_graph(
     try:
         payload = json.loads(raw) if raw else {}
     except json.JSONDecodeError:
-        payload = {}
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _service_topology_features(
+    case_rows: pd.DataFrame,
+    node_names: list[str],
+) -> np.ndarray:
+    """Build label-free directional topology features for each service node."""
+    payload = _graph_payload(case_rows)
+    edges = [
+        row
+        for row in payload.get("edges") or []
+        if row.get("src") and row.get("dst") and row["src"] != row["dst"]
+    ]
+    all_nodes = set(node_names)
+    all_nodes.update(
+        str(service)
+        for service in payload.get("nodes") or []
+        if service
+    )
+    for row in edges:
+        all_nodes.update((str(row["src"]), str(row["dst"])))
+    degree_scale = float(max(len(all_nodes) - 1, 1))
+    node_indices = {node: index for index, node in enumerate(node_names)}
+    features = np.zeros(
+        (len(node_names), len(TOPOLOGY_FEATURE_NAMES)),
+        dtype=np.float32,
+    )
+    for row in edges:
+        src = str(row["src"])
+        dst = str(row["dst"])
+        latency, call_rate, severity = _edge_feature(row)
+        latency_excess = max(float(latency), 0.0)
+        call_rate_change = abs(float(call_rate))
+        if dst in node_indices:
+            index = node_indices[dst]
+            features[index, 0] += np.float32(1.0 / degree_scale)
+            features[index, 2] = max(features[index, 2], latency_excess)
+            features[index, 4] = max(features[index, 4], call_rate_change)
+            features[index, 6] = max(features[index, 6], severity)
+        if src in node_indices:
+            index = node_indices[src]
+            features[index, 1] += np.float32(1.0 / degree_scale)
+            features[index, 3] = max(features[index, 3], latency_excess)
+            features[index, 5] = max(features[index, 5], call_rate_change)
+            features[index, 7] = max(features[index, 7], severity)
+    return np.clip(features, 0.0, 1.0).astype(np.float32)
+
+
+def _decode_graph(
+    case_rows: pd.DataFrame,
+    *,
+    graph_mode: str,
+    shuffle_seed: int,
+    include_trace_nodes: bool = True,
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    payload = _graph_payload(case_rows)
     nodes = set(
         case_rows["service"].fillna("").astype(str).tolist()
     )
@@ -424,6 +521,8 @@ class GraphRankerModel:
     include_service_context: bool
     include_global_context: bool
     include_trace_nodes: bool
+    include_topology_branch: bool
+    topology_hidden_dim: int
     state_dict: dict[str, Any]
     feature_means: list[float]
     feature_stds: list[float]
@@ -442,6 +541,8 @@ class GraphRankerModel:
             include_service_context=self.include_service_context,
             include_global_context=self.include_global_context,
             include_trace_nodes=self.include_trace_nodes,
+            include_topology_branch=self.include_topology_branch,
+            topology_hidden_dim=self.topology_hidden_dim,
         )
 
     def _build_net(self) -> nn.Module:
@@ -492,6 +593,8 @@ class GraphRankerModel:
             "include_service_context": self.include_service_context,
             "include_global_context": self.include_global_context,
             "include_trace_nodes": self.include_trace_nodes,
+            "include_topology_branch": self.include_topology_branch,
+            "topology_hidden_dim": self.topology_hidden_dim,
             "state_dict": {
                 key: value.tolist() for key, value in self.state_dict.items()
             },
@@ -542,6 +645,7 @@ def _prepare_case(
         [node_indices[str(service)] for service in indexed["service"]],
         dtype=np.int64,
     )
+    topology_features = _service_topology_features(indexed, node_names)
     pairs = build_hard_pairs(indexed)
     return {
         "rows": len(indexed),
@@ -549,6 +653,7 @@ def _prepare_case(
         "network_inputs": (
             torch.from_numpy(features),
             torch.from_numpy(candidate_nodes),
+            torch.from_numpy(topology_features),
             torch.from_numpy(edge_index),
             torch.from_numpy(edge_features),
             len(node_names),
@@ -689,6 +794,8 @@ def _fit_graph_ranker(
         include_service_context=bool(config.include_service_context),
         include_global_context=bool(config.include_global_context),
         include_trace_nodes=bool(config.include_trace_nodes),
+        include_topology_branch=bool(config.include_topology_branch),
+        topology_hidden_dim=int(config.topology_hidden_dim),
         state_dict={
             key: value.detach().cpu().numpy()
             for key, value in net.state_dict().items()
@@ -777,6 +884,8 @@ def fine_tune_graph_ranker(
         "include_service_context",
         "include_global_context",
         "include_trace_nodes",
+        "include_topology_branch",
+        "topology_hidden_dim",
     )
     for field_name in architecture_fields:
         if getattr(config, field_name) != getattr(current_model, field_name):

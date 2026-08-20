@@ -9,6 +9,7 @@ from shift_rca.models.hierarchical import (
     GRAPH_MODES,
     GraphRankerConfig,
     _decode_graph,
+    _service_topology_features,
     fine_tune_graph_ranker,
     graph_parameter_count,
     train_graph_ranker,
@@ -199,3 +200,60 @@ def test_candidate_only_nodes_ignore_trace_only_services():
     )
     assert "frontend" in trace_nodes
     assert "frontend" not in candidate_nodes
+
+
+def test_topology_branch_builds_directional_label_free_features():
+    case = _frame((1.0, 0.0))
+    case = case[case["case_key"] == "svc0_cpu/1"].reset_index(drop=True)
+    _, _, node_names = _decode_graph(
+        case,
+        graph_mode="no_edges",
+        shuffle_seed=13,
+        include_trace_nodes=False,
+    )
+    first = _service_topology_features(case, node_names)
+    relabeled = case.assign(
+        root_service="other0",
+        exact_label_binary=[0, 1],
+    )
+    second = _service_topology_features(relabeled, node_names)
+
+    root = node_names.index("svc0")
+    other = node_names.index("other0")
+    assert np.array_equal(first, second)
+    assert first.shape == (2, 8)
+    assert first[root, 0] > 0.0
+    assert first[root, 1] > 0.0
+    assert first[root, 6] > first[root, 7]
+    assert first[other, 0] > 0.0
+
+
+def test_topology_branch_trains_without_graph_message_passing():
+    frame = _frame((1.0, 0.0))
+    baseline_config = GraphRankerConfig(
+        graph_mode="no_edges",
+        include_trace_nodes=False,
+        epochs=1,
+        dropout=0.0,
+        seed=12,
+    )
+    topology_config = GraphRankerConfig(
+        graph_mode="no_edges",
+        include_trace_nodes=False,
+        include_topology_branch=True,
+        topology_hidden_dim=8,
+        epochs=1,
+        dropout=0.0,
+        seed=12,
+    )
+    result = train_graph_ranker(frame, topology_config)
+    model = result["model"]
+    scores = model.score_frame(frame)
+
+    assert np.isfinite(scores).all()
+    assert model.graph_mode == "no_edges"
+    assert model.include_topology_branch is True
+    assert model.topology_hidden_dim == 8
+    assert graph_parameter_count(topology_config) > graph_parameter_count(
+        baseline_config
+    )

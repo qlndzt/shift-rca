@@ -1,5 +1,8 @@
 """Smoke tests for hierarchical component ablations."""
 
+import json
+from pathlib import Path
+
 import pandas as pd
 
 from shift_rca.experiments.hierarchical_ablation import (
@@ -75,3 +78,51 @@ def test_ablation_runner_produces_paired_deltas():
     assert deltas[deltas["method"] == "full"][
         "delta_avg5_vs_full"
     ].eq(0.0).all()
+
+
+def test_ablation_runner_compares_topology_branch(tmp_path: Path):
+    for index in range(4):
+        root = f"svc{index}"
+        case_dir = tmp_path / f"{root}_cpu" / "1"
+        case_dir.mkdir(parents=True)
+        (case_dir / "trace_summary.json").write_text(
+            json.dumps(
+                {
+                    "available": True,
+                    "services_in_window": [root, f"other{index}"],
+                    "top_edge_changes": [
+                        {
+                            "src": f"other{index}",
+                            "dst": root,
+                            "p95_duration_ratio": 2.0,
+                            "call_rate_ratio": 0.8,
+                            "severity_score": 1.5,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    summary, runs, _, _, _, _ = run_hierarchical_ablation_experiment(
+        original_frame=_frame((1.0, 0.0)),
+        shifted_frame=_frame((0.0, 1.0)),
+        dataset="toy",
+        split_seeds=[0],
+        ablation_names=("full", "topology_branch"),
+        original_graph_root=tmp_path,
+        shifted_graph_root=tmp_path,
+        adapt_cases=2,
+        heldout_cases=1,
+        learn_steps=[0, 1, 2],
+        base_epochs=1,
+        update_epochs=1,
+        replay_cases=2,
+    )
+
+    assert summary["strict_trace_free"] is False
+    assert summary["graph_stats"]["available_cases"] == 4
+    assert set(runs["method"]) == {"full", "topology_branch"}
+    assert summary["parameter_counts"]["topology_branch"] > summary[
+        "parameter_counts"
+    ]["full"]

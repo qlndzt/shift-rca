@@ -39,6 +39,7 @@ Avg@5 = (Top@1 + Top@2 + Top@3 + Top@4 + Top@5) / 5
 | Graph independent | full-90 pool，seeds 20-24 | 验证 graph edge / service hierarchy | 只比较该批次内方法 |
 | Gated graph independent | full-90 pool，seeds 35-39 | 验证 scalar topology gate | 只比较该批次内方法 |
 | Component ablation | full-90 pool，seeds 40-44 | 判断当前模型组件必要性 | 只比较 full 与逐项删除 |
+| Topology branch independent | full-90 pool，seeds 45-49 | 验证 metric-level topology branch | 只比较 full 与 topology branch |
 
 在线实验统一采用 `15 adapt / 10 shifted holdout`，在累计观察
 `0 / 5 / 10 / 15` 个 shifted labels 后评估。每次更新只使用已揭示标签，不使用
@@ -73,6 +74,7 @@ holdout labels。不同 seed 批次的 holdout case 不同，因此不能把所�
 | Propagation features | `features/propagation.py` | `experiments/propagation_features.py` | label-free feature，ranker 需训练 |
 | Directed GraphSAGE / hierarchy | `models/hierarchical.py` | `experiments/graph_structures.py` | original + shifted labels |
 | 当前组件消融 | `models/hierarchical.py` | `experiments/hierarchical_ablation.py` | original + shifted labels |
+| Candidate/service topology branch | `models/hierarchical.py` | `experiments/hierarchical_ablation.py` | original + shifted labels |
 
 ## 4. 算法思想
 
@@ -148,6 +150,10 @@ score_online(x,c) = score_base(x,c) + correction_adapter(x,c)
 - **Hierarchical no-edge**：保留 candidate encoder、service pooling、service-local
   context 和 case context，但删除 trace edge message。参数量 3,475。
 - **Gated topology**：每层增加一个从 0 初始化的 scalar gate，参数量 3,477。
+- **Topology branch**：将每个 service 的 8 维方向性 topology/propagation 特征编码为
+  8 维，分别注入 candidate fusion 和 service projection；不做 graph message
+  passing，最终仍输出 exact metric score。参数量 4,075，比 no-edge hierarchy 增加
+  600。
 
 当前模型最终定位的是 metric，不是 service。Service node 只是中间 representation。
 
@@ -248,6 +254,27 @@ no-edge hierarchy，说明主要收益来自“先按 service 聚合，再排 ex
 Gated graph 在独立 seeds 35-39 中没有形成稳定的 paired 改善，且 Top@1 仍有回退，
 因此未进入默认模型。
 
+### 8.4 Topology branch，seeds 45-49
+
+该实验比较相同的 no-edge hierarchy control 与 topology branch。拓扑输入只由当前
+call graph 的方向、latency excess、call-rate change 和 propagation severity 构成，
+不读取 `root_service`、`fault_type` 或根因标签。
+
+| 已学习 shifted labels | Control Avg@5 | Topology branch Avg@5 | Macro delta |
+|---:|---:|---:|---:|
+| 0 | 0.764 | **0.770** | +0.006 |
+| 5 | 0.858 | **0.892** | +0.034 |
+| 10 | **0.934** | 0.906 | -0.028 |
+| 15 | **0.962** | 0.932 | -0.030 |
+
+15 labels 后，RE2-OB 为 `0.932 -> 0.916`，RE2-TT 为
+`0.992 -> 0.948`。拓扑分支在低标签阶段可提供先验，但继续全量 fine-tune 后会被
+过度使用，不能替换当前 control。后续应测试冻结/门控 topology encoder，或只在前
+5 个 labels 阶段启用。当前 synthetic shift 只修改 metrics，没有同步生成 shifted
+traces，因此 original/shifted 使用同一份观测调用图；该实验验证的是固定 topology
+prior，而不是动态 `G_t` adaptation。RE2-TT 当前只有 79/90 cases 具有可用拓扑，
+也限制了结论。
+
 ## 9. 当前模型组件消融
 
 Strict trace-free、seeds 40-44、15 labels 后，完整 hierarchical model 的跨数据集
@@ -284,6 +311,8 @@ Replay。Max/global/presence、pair weights 和 loss 类型仍应做联合简化
   calibration；不再作为默认输入。
 - **Observed GraphSAGE edges**：收益不跨数据集稳定；需要完整、稳定的 deployment
   call graph 后再验证。
+- **Candidate/service topology branch**：5-label macro Avg@5 提高 `0.034`，但
+  15-label 下降 `0.030`；保留为 gated/frozen topology 的后续起点。
 
 ## 11. 当前推荐配置
 
@@ -329,6 +358,7 @@ Replay。Max/global/presence、pair weights 和 loss 类型仍应做联合简化
 | Graph independent | `tmp/shift_verification/graph_structure/final_*_seeds20_24/` |
 | Gated graph independent | `tmp/shift_verification/graph_structure/gated_final_*_seeds35_39/` |
 | Component ablation | `tmp/shift_verification/hierarchical_ablation/final_*_seeds40_44/` |
+| Topology branch independent | `tmp/shift_verification/topology_branch/final_*_seeds45_49/` |
 
 常用入口：
 

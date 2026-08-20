@@ -26,6 +26,7 @@ from shift_rca.adaptation.residual import (
     _summarize_case_records,
 )
 from shift_rca.features.graph_inputs import TOPOLOGY_GRAPH_COLUMN
+from shift_rca.features.graph_inputs import append_topology_graph_inputs
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,22 @@ UNIFORM_PAIR_WEIGHTS = {
     "propagated_latency": 1.0,
     "other": 1.0,
 }
+
+DEFAULT_ABLATION_NAMES = (
+    "full",
+    "minus_mean_pool",
+    "minus_max_pool",
+    "minus_service_encoder",
+    "minus_service_context",
+    "minus_global_context",
+    "minus_candidate_context",
+    "minus_presence",
+    "candidate_only",
+    "uniform_pair_weights",
+    "listwise_loss",
+    "no_replay",
+)
+
 
 ABLATION_VARIANTS: dict[str, AblationVariant] = {
     "full": AblationVariant("none", {}),
@@ -93,6 +110,13 @@ ABLATION_VARIANTS: dict[str, AblationVariant] = {
         "original-environment replay",
         {},
         replay_cases=0,
+    ),
+    "topology_branch": AblationVariant(
+        "none; adds label-free topology branch",
+        {
+            "include_topology_branch": True,
+            "topology_hidden_dim": 8,
+        },
     ),
 }
 
@@ -214,7 +238,9 @@ def run_hierarchical_ablation_experiment(
     shifted_frame: pd.DataFrame,
     dataset: str,
     split_seeds: list[int],
-    ablation_names: tuple[str, ...] = tuple(ABLATION_VARIANTS),
+    ablation_names: tuple[str, ...] = DEFAULT_ABLATION_NAMES,
+    original_graph_root: Path | None = None,
+    shifted_graph_root: Path | None = None,
     split_seed_offset: int = 2000,
     adapt_cases: int = 15,
     heldout_cases: int = 10,
@@ -244,8 +270,25 @@ def run_hierarchical_ablation_experiment(
     if max(learn_steps) > adapt_cases:
         raise ValueError("learn_steps cannot exceed adapt_cases")
 
-    original = _strict_candidate_frame(original_frame)
-    shifted = _strict_candidate_frame(shifted_frame)
+    uses_topology_branch = "topology_branch" in ablation_names
+    graph_stats = None
+    shifted_graph_stats = None
+    if uses_topology_branch:
+        if original_graph_root is None:
+            raise ValueError(
+                "original_graph_root is required for topology_branch"
+            )
+        original, graph_stats = append_topology_graph_inputs(
+            original_frame,
+            graph_root=Path(original_graph_root),
+        )
+        shifted, shifted_graph_stats = append_topology_graph_inputs(
+            shifted_frame,
+            graph_root=Path(shifted_graph_root or original_graph_root),
+        )
+    else:
+        original = _strict_candidate_frame(original_frame)
+        shifted = _strict_candidate_frame(shifted_frame)
     original_keys = set(original["case_key"].astype(str))
     shifted_keys = shifted["case_key"].astype(str).drop_duplicates().tolist()
     if set(shifted_keys) != original_keys:
@@ -415,7 +458,10 @@ def run_hierarchical_ablation_experiment(
     summary = {
         "protocol": "hierarchical_component_ablation",
         "dataset": dataset,
-        "strict_trace_free": True,
+        "strict_trace_free": not uses_topology_branch,
+        "topology_branch_enabled": uses_topology_branch,
+        "graph_stats": graph_stats,
+        "shifted_graph_stats": shifted_graph_stats,
         "split_seeds": [int(value) for value in split_seeds],
         "split_seed_offset": int(split_seed_offset),
         "adapt_cases": int(adapt_cases),
@@ -453,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shifted-frame", type=Path, required=True)
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--original-graph-root", type=Path, default=None)
+    parser.add_argument("--shifted-graph-root", type=Path, default=None)
     parser.add_argument("--split-seeds", default="40,41,42,43,44")
     parser.add_argument("--learn-steps", default="0,5,10,15")
     parser.add_argument("--adapt-cases", type=int, default=15)
@@ -462,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--replay-cases", type=int, default=60)
     parser.add_argument("--replay-weight", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=17)
-    parser.add_argument("--variants", default=",".join(ABLATION_VARIANTS))
+    parser.add_argument("--variants", default=",".join(DEFAULT_ABLATION_NAMES))
     args = parser.parse_args(argv)
 
     summary, runs, aggregate, cases, updates, deltas = (
@@ -470,6 +518,8 @@ def main(argv: list[str] | None = None) -> int:
             original_frame=pd.read_csv(args.original_frame),
             shifted_frame=pd.read_csv(args.shifted_frame),
             dataset=args.dataset,
+            original_graph_root=args.original_graph_root,
+            shifted_graph_root=args.shifted_graph_root,
             split_seeds=_parse_int_list(args.split_seeds),
             ablation_names=_parse_names(args.variants),
             adapt_cases=args.adapt_cases,
